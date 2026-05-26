@@ -31,12 +31,14 @@ func main() {
 	commentRepo := repositories.NewCommentRepository(db)
 
 	// Service 생성
-	userService := services.NewUserService(userRepo)
-	boardService := services.NewBoardService(boardRepo, userRepo)
-	commentService := services.NewCommentService(commentRepo, boardRepo, userRepo)
+	userService := services.NewUserService(db, userRepo)
+	authService := services.NewAuthService(userRepo)
+	boardService := services.NewBoardService(db, boardRepo, userRepo)
+	commentService := services.NewCommentService(db, commentRepo, boardRepo, userRepo)
 
 	// Handler 생성
 	userHandler := handlers.NewUserHandler(userService)
+	authHandler := handlers.NewAuthHandler(authService)
 	boardHandler := handlers.NewBoardHandler(boardService)
 	commentHandler := handlers.NewCommentHandler(commentService)
 
@@ -47,7 +49,7 @@ func main() {
 	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
 	// 라우트 설정
-	routes.SetupRoutes(router, userHandler, boardHandler, commentHandler)
+	routes.SetupRoutes(router, userHandler, boardHandler, commentHandler, authHandler)
 
 	// 서버 시작
 	log.Println("서버가 포트 8080에서 시작되었습니다")

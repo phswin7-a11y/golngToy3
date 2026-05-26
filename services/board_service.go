@@ -8,18 +8,26 @@ import (
 	"gorm.io/gorm"
 )
 
+// BoardService 는 게시글 비즈니스 로직을 담당합니다
+type BoardService interface {
+	CreateBoard(userIdx int, req *models.BoardCreateRequest) (*models.BoardResponse, error)
+	GetBoard(boardID int) (*models.BoardResponse, error)
+	GetAllBoards(page, pageSize int) ([]models.BoardResponse, int64, error)
+	GetBoardsByUserIdx(userIdx, page, pageSize int) ([]models.BoardResponse, int64, error)
+	UpdateBoard(boardID, userIdx int, req *models.BoardUpdateRequest) (*models.BoardResponse, error)
+	DeleteBoard(boardID, userIdx int) error
+}
+
 // boardService 는 BoardService를 구현합니다
 type boardService struct {
+	db        *gorm.DB
 	boardRepo repositories.BoardRepository
 	userRepo  repositories.UserRepository
 }
 
 // NewBoardService 는 BoardService 인스턴스를 생성합니다
-func NewBoardService(boardRepo repositories.BoardRepository, userRepo repositories.UserRepository) BoardService {
-	return &boardService{
-		boardRepo: boardRepo,
-		userRepo:  userRepo,
-	}
+func NewBoardService(db *gorm.DB, boardRepo repositories.BoardRepository, userRepo repositories.UserRepository) BoardService {
+	return &boardService{db: db, boardRepo: boardRepo, userRepo: userRepo}
 }
 
 // convertToResponse 는 Board를 BoardResponse로 변환합니다
@@ -33,7 +41,6 @@ func (s *boardService) convertToResponse(board *models.Board) *models.BoardRespo
 		UpdatedAt: board.UpdatedAt,
 	}
 
-	// 사용자 정보 추가
 	if board.User != nil {
 		response.Author = &models.UserResponse{
 			UserIdx:   board.User.UserIdx,
@@ -50,12 +57,24 @@ func (s *boardService) convertToResponse(board *models.Board) *models.BoardRespo
 
 // CreateBoard 는 새로운 게시글을 생성합니다
 func (s *boardService) CreateBoard(userIdx int, req *models.BoardCreateRequest) (*models.BoardResponse, error) {
-	// 사용자 존재 확인
-	user, err := s.userRepo.GetUserByID(userIdx)
+	// 트랜잭션 시작
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+
+	// 트랜잭션을 사용하는 리포지토리 복제본 생성
+	userRepoTx := s.userRepo.WithTx(tx)
+	boardRepoTx := s.boardRepo.WithTx(tx)
+
+	// 사용자 조회
+	user, err := userRepoTx.GetUserByID(userIdx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return nil, errors.New("사용자를 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return nil, err
 	}
 
@@ -66,12 +85,17 @@ func (s *boardService) CreateBoard(userIdx int, req *models.BoardCreateRequest) 
 		Content: req.Content,
 	}
 
-	if err := s.boardRepo.CreateBoard(board); err != nil {
+	// 게시글 저장
+	if err := boardRepoTx.CreateBoard(board); err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 생성된 게시글에 사용자 정보 추가
 	board.User = user
+
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
 
 	return s.convertToResponse(board), nil
 }
@@ -91,7 +115,6 @@ func (s *boardService) GetBoard(boardID int) (*models.BoardResponse, error) {
 
 // GetAllBoards 는 모든 게시글을 조회합니다
 func (s *boardService) GetAllBoards(page, pageSize int) ([]models.BoardResponse, int64, error) {
-	// 기본값 설정
 	if page < 1 {
 		page = 1
 	}
@@ -104,7 +127,6 @@ func (s *boardService) GetAllBoards(page, pageSize int) ([]models.BoardResponse,
 		return nil, 0, err
 	}
 
-	// Board 배열을 BoardResponse 배열로 변환
 	responses := make([]models.BoardResponse, len(boards))
 	for i, board := range boards {
 		responses[i] = *s.convertToResponse(&board)
@@ -115,7 +137,6 @@ func (s *boardService) GetAllBoards(page, pageSize int) ([]models.BoardResponse,
 
 // GetBoardsByUserIdx 는 특정 사용자의 게시글을 조회합니다
 func (s *boardService) GetBoardsByUserIdx(userIdx, page, pageSize int) ([]models.BoardResponse, int64, error) {
-	// 기본값 설정
 	if page < 1 {
 		page = 1
 	}
@@ -123,7 +144,6 @@ func (s *boardService) GetBoardsByUserIdx(userIdx, page, pageSize int) ([]models
 		pageSize = 10
 	}
 
-	// 사용자 존재 확인
 	_, err := s.userRepo.GetUserByID(userIdx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -137,7 +157,6 @@ func (s *boardService) GetBoardsByUserIdx(userIdx, page, pageSize int) ([]models
 		return nil, 0, err
 	}
 
-	// Board 배열을 BoardResponse 배열로 변환
 	responses := make([]models.BoardResponse, len(boards))
 	for i, board := range boards {
 		responses[i] = *s.convertToResponse(&board)
@@ -148,21 +167,28 @@ func (s *boardService) GetBoardsByUserIdx(userIdx, page, pageSize int) ([]models
 
 // UpdateBoard 는 게시글을 수정합니다
 func (s *boardService) UpdateBoard(boardID, userIdx int, req *models.BoardUpdateRequest) (*models.BoardResponse, error) {
-	// 게시글 조회
-	board, err := s.boardRepo.GetBoardByID(boardID)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+
+	boardRepoTx := s.boardRepo.WithTx(tx)
+
+	board, err := boardRepoTx.GetBoardByID(boardID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return nil, errors.New("게시글을 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 작성자 확인
 	if board.UserIdx != userIdx {
+		tx.Rollback()
 		return nil, errors.New("수정 권한이 없습니다")
 	}
 
-	// 수정할 필드만 업데이트
 	if req.Title != "" {
 		board.Title = req.Title
 	}
@@ -170,31 +196,52 @@ func (s *boardService) UpdateBoard(boardID, userIdx int, req *models.BoardUpdate
 		board.Content = req.Content
 	}
 
-	// 업데이트
-	if err := s.boardRepo.UpdateBoard(boardID, board); err != nil {
+	if err := boardRepoTx.UpdateBoard(boardID, board); err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 최종 정보 조회
-	updatedBoard, _ := s.boardRepo.GetBoardByID(boardID)
+	updatedBoard, err := boardRepoTx.GetBoardByID(boardID)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
+
 	return s.convertToResponse(updatedBoard), nil
 }
 
 // DeleteBoard 는 게시글을 삭제합니다
 func (s *boardService) DeleteBoard(boardID, userIdx int) error {
-	// 게시글 조회
-	board, err := s.boardRepo.GetBoardByID(boardID)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+
+	boardRepoTx := s.boardRepo.WithTx(tx)
+
+	board, err := boardRepoTx.GetBoardByID(boardID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return errors.New("게시글을 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return err
 	}
 
-	// 작성자 확인
 	if board.UserIdx != userIdx {
+		tx.Rollback()
 		return errors.New("삭제 권한이 없습니다")
 	}
 
-	return s.boardRepo.DeleteBoard(boardID)
+	if err := boardRepoTx.DeleteBoard(boardID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	return tx.Commit().Error
 }

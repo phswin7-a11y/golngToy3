@@ -7,13 +7,13 @@ import (
 )
 
 // UserRoutes 는 사용자 관련 라우트를 등록합니다
-func UserRoutes(router *gin.Engine, userHandler *handlers.UserHandler) {
-	// 사용자 라우트 그룹
-	userGroup := router.Group("/api/users")
-	{
-		// 사용자 생성
-		userGroup.POST("", userHandler.CreateUser)
+func UserRoutes(router *gin.Engine, protected *gin.RouterGroup, userHandler *handlers.UserHandler) {
+	// 사용자 생성은 공개 라우트
+	router.POST("/api/users", userHandler.CreateUser)
 
+	// 인증된 사용자 라우트
+	userGroup := protected.Group("/users")
+	{
 		// 모든 사용자 조회
 		userGroup.GET("", userHandler.GetAllUsers)
 

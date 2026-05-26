@@ -7,9 +7,9 @@ import (
 )
 
 // BoardRoutes 는 게시글 관련 라우트를 등록합니다
-func BoardRoutes(router *gin.Engine, boardHandler *handlers.BoardHandler) {
+func BoardRoutes(protected *gin.RouterGroup, boardHandler *handlers.BoardHandler) {
 	// 게시글 라우트 그룹 (전체 게시글)
-	boardGroup := router.Group("/api/boards")
+	boardGroup := protected.Group("/boards")
 	{
 		// 모든 게시글 조회
 		boardGroup.GET("", boardHandler.GetAllBoards)
@@ -25,7 +25,7 @@ func BoardRoutes(router *gin.Engine, boardHandler *handlers.BoardHandler) {
 	}
 
 	// 사용자 게시글 라우트 그룹
-	userBoardGroup := router.Group("/api/users/:userId/boards")
+	userBoardGroup := protected.Group("/users/:userId/boards")
 	{
 		// 사용자 게시글 생성
 		userBoardGroup.POST("", boardHandler.CreateBoard)

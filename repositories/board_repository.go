@@ -25,6 +25,9 @@ type BoardRepository interface {
 
 	// DeleteBoard 는 게시글을 삭제합니다
 	DeleteBoard(boardID int) error
+
+	// WithTx 는 트랜잭션을 사용하는 복제 리포지토리를 반환합니다
+	WithTx(tx *gorm.DB) BoardRepository
 }
 
 // boardRepository 는 BoardRepository를 구현합니다
@@ -35,6 +38,11 @@ type boardRepository struct {
 // NewBoardRepository 는 BoardRepository 인스턴스를 생성합니다
 func NewBoardRepository(db *gorm.DB) BoardRepository {
 	return &boardRepository{db: db}
+}
+
+// WithTx 는 트랜잭션을 사용하는 BoardRepository 복제본을 반환합니다
+func (r *boardRepository) WithTx(tx *gorm.DB) BoardRepository {
+	return &boardRepository{db: tx}
 }
 
 // CreateBoard 는 새로운 게시글을 생성합니다
@@ -57,12 +65,10 @@ func (r *boardRepository) GetAllBoards(page, pageSize int) ([]models.Board, int6
 	var boards []models.Board
 	var total int64
 
-	// 전체 게시글 수 조회
 	if err := r.db.Model(&models.Board{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// 페이지네이션 적용하여 게시글 조회
 	offset := (page - 1) * pageSize
 	err := r.db.Preload("User").Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&boards).Error
 	if err != nil {
@@ -77,12 +83,10 @@ func (r *boardRepository) GetBoardsByUserIdx(userIdx, page, pageSize int) ([]mod
 	var boards []models.Board
 	var total int64
 
-	// 해당 사용자의 게시글 수 조회
 	if err := r.db.Model(&models.Board{}).Where("user_idx = ?", userIdx).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// 페이지네이션 적용하여 게시글 조회
 	offset := (page - 1) * pageSize
 	err := r.db.Where("user_idx = ?", userIdx).Preload("User").Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&boards).Error
 	if err != nil {

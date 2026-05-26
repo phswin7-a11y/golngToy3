@@ -1,4 +1,4 @@
-package services
+﻿package services
 
 import (
 	"errors"
@@ -8,8 +8,19 @@ import (
 	"gorm.io/gorm"
 )
 
+// CommentService 는 댓글 비즈니스 로직을 담당합니다
+type CommentService interface {
+	CreateComment(boardID, userIdx int, req *models.CommentCreateRequest) (*models.CommentResponse, error)
+	GetComment(commentID int) (*models.CommentResponse, error)
+	GetCommentsByBoardID(boardID, page, pageSize int) ([]models.CommentResponse, int64, error)
+	GetCommentsByUserIdx(userIdx, page, pageSize int) ([]models.CommentResponse, int64, error)
+	UpdateComment(commentID, userIdx int, req *models.CommentUpdateRequest) (*models.CommentResponse, error)
+	DeleteComment(commentID, userIdx int) error
+}
+
 // commentService 는 CommentService를 구현합니다
 type commentService struct {
+	db          *gorm.DB
 	commentRepo repositories.CommentRepository
 	boardRepo   repositories.BoardRepository
 	userRepo    repositories.UserRepository
@@ -17,11 +28,13 @@ type commentService struct {
 
 // NewCommentService 는 CommentService 인스턴스를 생성합니다
 func NewCommentService(
+	db *gorm.DB,
 	commentRepo repositories.CommentRepository,
 	boardRepo repositories.BoardRepository,
 	userRepo repositories.UserRepository,
 ) CommentService {
 	return &commentService{
+		db:          db,
 		commentRepo: commentRepo,
 		boardRepo:   boardRepo,
 		userRepo:    userRepo,
@@ -40,7 +53,6 @@ func (s *commentService) convertToResponse(comment *models.Comment) *models.Comm
 		Step:      comment.Step,
 	}
 
-	// 사용자 정보 추가
 	if comment.User != nil {
 		response.Author = &models.UserResponse{
 			UserIdx:   comment.User.UserIdx,
@@ -57,21 +69,36 @@ func (s *commentService) convertToResponse(comment *models.Comment) *models.Comm
 
 // CreateComment 는 새로운 댓글을 생성합니다
 func (s *commentService) CreateComment(boardID, userIdx int, req *models.CommentCreateRequest) (*models.CommentResponse, error) {
-	// 게시글 존재 확인
-	board, err := s.boardRepo.GetBoardByID(boardID)
+	// 트랜잭션 시작
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+
+	// 트랜잭션을 사용하는 리포지토리 복제본 생성
+	commentRepoTx := s.commentRepo.WithTx(tx)
+	boardRepoTx := s.boardRepo.WithTx(tx)
+	userRepoTx := s.userRepo.WithTx(tx)
+
+	// 게시글 조회
+	board, err := boardRepoTx.GetBoardByID(boardID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return nil, errors.New("게시글을 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 사용자 존재 확인
-	user, err := s.userRepo.GetUserByID(userIdx)
+	// 사용자 조회
+	user, err := userRepoTx.GetUserByID(userIdx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return nil, errors.New("사용자를 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return nil, err
 	}
 
@@ -83,13 +110,18 @@ func (s *commentService) CreateComment(boardID, userIdx int, req *models.Comment
 		Step:    req.Step,
 	}
 
-	if err := s.commentRepo.CreateComment(comment); err != nil {
+	// 댓글 저장
+	if err := commentRepoTx.CreateComment(comment); err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 생성된 댓글에 관계 정보 추가
 	comment.Board = board
 	comment.User = user
+
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
 
 	return s.convertToResponse(comment), nil
 }
@@ -109,7 +141,6 @@ func (s *commentService) GetComment(commentID int) (*models.CommentResponse, err
 
 // GetCommentsByBoardID 는 게시글의 댓글을 조회합니다
 func (s *commentService) GetCommentsByBoardID(boardID, page, pageSize int) ([]models.CommentResponse, int64, error) {
-	// 기본값 설정
 	if page < 1 {
 		page = 1
 	}
@@ -117,7 +148,6 @@ func (s *commentService) GetCommentsByBoardID(boardID, page, pageSize int) ([]mo
 		pageSize = 10
 	}
 
-	// 게시글 존재 확인
 	_, err := s.boardRepo.GetBoardByID(boardID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -126,14 +156,16 @@ func (s *commentService) GetCommentsByBoardID(boardID, page, pageSize int) ([]mo
 		return nil, 0, err
 	}
 
+	// 댓글 조회
 	comments, total, err := s.commentRepo.GetCommentsByBoardID(boardID, page, pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	// Comment 배열을 CommentResponse 배열로 변환
+	// 댓글을 응답 형식으로 변환
 	responses := make([]models.CommentResponse, len(comments))
 	for i, comment := range comments {
+		// 댓글 작성자 정보 조회
 		responses[i] = *s.convertToResponse(&comment)
 	}
 
@@ -142,7 +174,6 @@ func (s *commentService) GetCommentsByBoardID(boardID, page, pageSize int) ([]mo
 
 // GetCommentsByUserIdx 는 사용자의 댓글을 조회합니다
 func (s *commentService) GetCommentsByUserIdx(userIdx, page, pageSize int) ([]models.CommentResponse, int64, error) {
-	// 기본값 설정
 	if page < 1 {
 		page = 1
 	}
@@ -150,7 +181,6 @@ func (s *commentService) GetCommentsByUserIdx(userIdx, page, pageSize int) ([]mo
 		pageSize = 10
 	}
 
-	// 사용자 존재 확인
 	_, err := s.userRepo.GetUserByID(userIdx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -164,7 +194,6 @@ func (s *commentService) GetCommentsByUserIdx(userIdx, page, pageSize int) ([]mo
 		return nil, 0, err
 	}
 
-	// Comment 배열을 CommentResponse 배열로 변환
 	responses := make([]models.CommentResponse, len(comments))
 	for i, comment := range comments {
 		responses[i] = *s.convertToResponse(&comment)
@@ -175,48 +204,76 @@ func (s *commentService) GetCommentsByUserIdx(userIdx, page, pageSize int) ([]mo
 
 // UpdateComment 는 댓글을 수정합니다
 func (s *commentService) UpdateComment(commentID, userIdx int, req *models.CommentUpdateRequest) (*models.CommentResponse, error) {
-	// 댓글 조회
-	comment, err := s.commentRepo.GetCommentByID(commentID)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+
+	commentRepoTx := s.commentRepo.WithTx(tx)
+
+	comment, err := commentRepoTx.GetCommentByID(commentID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return nil, errors.New("댓글을 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 작성자 확인
 	if comment.UserIdx != userIdx {
+		tx.Rollback()
 		return nil, errors.New("수정 권한이 없습니다")
 	}
 
-	// 내용 수정
 	comment.Content = req.Content
 
-	// 업데이트
-	if err := s.commentRepo.UpdateComment(commentID, comment); err != nil {
+	if err := commentRepoTx.UpdateComment(commentID, comment); err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 최종 정보 조회
-	updatedComment, _ := s.commentRepo.GetCommentByID(commentID)
+	updatedComment, err := commentRepoTx.GetCommentByID(commentID)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
+
 	return s.convertToResponse(updatedComment), nil
 }
 
 // DeleteComment 는 댓글을 삭제합니다
 func (s *commentService) DeleteComment(commentID, userIdx int) error {
-	// 댓글 조회
-	comment, err := s.commentRepo.GetCommentByID(commentID)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+
+	commentRepoTx := s.commentRepo.WithTx(tx)
+
+	comment, err := commentRepoTx.GetCommentByID(commentID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return errors.New("댓글을 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return err
 	}
 
-	// 작성자 확인
 	if comment.UserIdx != userIdx {
+		tx.Rollback()
 		return errors.New("삭제 권한이 없습니다")
 	}
 
-	return s.commentRepo.DeleteComment(commentID)
+	if err := commentRepoTx.DeleteComment(commentID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	return tx.Commit().Error
 }
