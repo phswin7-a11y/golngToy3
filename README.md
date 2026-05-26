@@ -38,20 +38,44 @@ CREATE DATABASE golangToy3;
 -- 테이블 생성 (database/mysql.sql 실행)
 ```
 
-### 2. 프로젝트 의존성 설치
+### 2. 환경 변수 설정
+
+프로젝트 루트에 `.env` 파일을 생성하거나 `.env.example`를 복사합니다.
+
+```bash
+cp .env.example .env
+```
+
+`.env` 파일에서 데이터베이스 연결 정보와 JWT 설정을 필요에 맞게 수정하세요.
+
+### 3. 프로젝트 의존성 설치
 
 ```bash
 go mod download
 go mod tidy
 ```
 
-### 3. 애플리케이션 실행
+### 4. 애플리케이션 실행
+
+개발 모드:
 
 ```bash
 go run main.go
 ```
 
-서버가 포트 8080에서 시작됩니다.
+운영 모드:
+
+```bash
+APP_ENV=production go run main.go
+```
+
+Windows PowerShell에서는:
+
+```powershell
+$env:APP_ENV = "production"; go run main.go
+```
+
+서버가 `SERVER_PORT`에 설정된 포트에서 시작됩니다.
 
 ## API 문서
 

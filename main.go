@@ -1,12 +1,14 @@
 package main
 
 import (
+	"log/slog"
+	"os"
+
 	"golangToy3/config"
 	"golangToy3/handlers"
 	"golangToy3/repositories"
 	"golangToy3/routes"
 	"golangToy3/services"
-	"log"
 
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
@@ -19,10 +21,26 @@ import (
 // @host localhost:8080
 // @BasePath /
 func main() {
+	earlyLogger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{AddSource: true}))
+	slog.SetDefault(earlyLogger)
+
+	if err := config.LoadEnv(); err != nil {
+		slog.Error("ENV 로드 실패", "error", err)
+		os.Exit(1)
+	}
+
+	logger := config.NewLogger()
+	slog.SetDefault(logger)
+
+	if config.IsProduction() {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
 	// 데이터베이스 연결
-	db := config.GetDB()
-	if db == nil {
-		log.Fatal("데이터베이스 연결에 실패했습니다")
+	db, err := config.GetDB()
+	if err != nil {
+		logger.Error("데이터베이스 연결 실패", "error", err)
+		os.Exit(1)
 	}
 
 	// Repository 생성
@@ -52,9 +70,9 @@ func main() {
 	routes.SetupRoutes(router, userHandler, boardHandler, commentHandler, authHandler)
 
 	// 서버 시작
-	log.Println("서버가 포트 8080에서 시작되었습니다")
-	log.Println("Swagger UI: http://localhost:8080/swagger/index.html")
-	if err := router.Run(":8080"); err != nil {
-		log.Fatalf("서버 실행 중 오류 발생: %v", err)
+	logger.Info("서버 시작", "port", config.ServerPort(), "env", config.AppEnv())
+	logger.Info("Swagger UI", "url", "http://localhost:"+config.ServerPort()+"/swagger/index.html")
+	if err := router.Run(":" + config.ServerPort()); err != nil {
+		logger.Error("서버 실행 중 오류 발생", "error", err)
 	}
 }

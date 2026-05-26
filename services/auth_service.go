@@ -58,8 +58,8 @@ func (s *authService) Login(req *models.UserLoginRequest) (*models.TokenResponse
 	return &models.TokenResponse{
 		AccessToken:       accessToken,
 		RefreshToken:      refreshToken,
-		AccessExpiresSec:  int64(config.AccessTokenTTL.Seconds()),
-		RefreshExpiresSec: int64(config.RefreshTokenTTL.Seconds()),
+		AccessExpiresSec:  int64(config.AccessTokenTTL().Seconds()),
+		RefreshExpiresSec: int64(config.RefreshTokenTTL().Seconds()),
 	}, nil
 }
 
@@ -83,8 +83,8 @@ func (s *authService) RefreshToken(req *models.RefreshTokenRequest) (*models.Tok
 	return &models.TokenResponse{
 		AccessToken:       accessToken,
 		RefreshToken:      refreshToken,
-		AccessExpiresSec:  int64(config.AccessTokenTTL.Seconds()),
-		RefreshExpiresSec: int64(config.RefreshTokenTTL.Seconds()),
+		AccessExpiresSec:  int64(config.AccessTokenTTL().Seconds()),
+		RefreshExpiresSec: int64(config.RefreshTokenTTL().Seconds()),
 	}, nil
 }
 
@@ -96,12 +96,12 @@ type authClaims struct {
 }
 
 func (s *authService) generateTokens(user *models.User) (string, string, error) {
-	accessToken, err := createToken(user, config.AccessTokenTTL)
+	accessToken, err := createToken(user, config.AccessTokenTTL())
 	if err != nil {
 		return "", "", err
 	}
 
-	refreshToken, err := createToken(user, config.RefreshTokenTTL)
+	refreshToken, err := createToken(user, config.RefreshTokenTTL())
 	if err != nil {
 		return "", "", err
 	}
@@ -121,7 +121,7 @@ func createToken(user *models.User, ttl time.Duration) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString([]byte(config.JWTSigningKey))
+	return token.SignedString([]byte(config.JWTSigningKey()))
 }
 
 func parseToken(tokenString string) (*authClaims, error) {
@@ -130,7 +130,7 @@ func parseToken(tokenString string) (*authClaims, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, errors.New("유효하지 않은 토큰 서명입니다")
 		}
-		return []byte(config.JWTSigningKey), nil
+		return []byte(config.JWTSigningKey()), nil
 	})
 	if err != nil {
 		return nil, err
