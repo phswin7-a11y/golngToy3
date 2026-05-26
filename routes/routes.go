@@ -2,6 +2,7 @@ package routes
 
 import (
 	"golangToy3/handlers"
+	"golangToy3/middlewares"
 
 	"github.com/gin-gonic/gin"
 )
@@ -12,9 +13,16 @@ func SetupRoutes(
 	userHandler *handlers.UserHandler,
 	boardHandler *handlers.BoardHandler,
 	commentHandler *handlers.CommentHandler,
+	authHandler *handlers.AuthHandler,
 ) {
-	// 모든 라우트 그룹 등록
-	UserRoutes(router, userHandler)
-	BoardRoutes(router, boardHandler)
-	CommentRoutes(router, commentHandler)
+	// 인증 관련 라우트 등록
+	AuthRoutes(router, authHandler)
+
+	// 공개 라우트 및 인증된 라우트 그룹 등록
+	protected := router.Group("/api")
+	protected.Use(middlewares.AuthMiddleware())
+
+	UserRoutes(router, protected, userHandler)
+	BoardRoutes(protected, boardHandler)
+	CommentRoutes(protected, commentHandler)
 }

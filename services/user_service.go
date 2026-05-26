@@ -10,14 +10,24 @@ import (
 	"gorm.io/gorm"
 )
 
+// UserService 는 사용자 비즈니스 로직을 담당합니다
+type UserService interface {
+	CreateUser(req *models.UserCreateRequest) (*models.UserResponse, error)
+	GetUser(userIdx int) (*models.UserResponse, error)
+	GetAllUsers(page, pageSize int) ([]models.UserResponse, int64, error)
+	UpdateUser(userIdx int, req *models.UserUpdateRequest) (*models.UserResponse, error)
+	DeleteUser(userIdx int) error
+}
+
 // userService 는 UserService를 구현합니다
 type userService struct {
+	db       *gorm.DB
 	userRepo repositories.UserRepository
 }
 
 // NewUserService 는 UserService 인스턴스를 생성합니다
-func NewUserService(userRepo repositories.UserRepository) UserService {
-	return &userService{userRepo: userRepo}
+func NewUserService(db *gorm.DB, userRepo repositories.UserRepository) UserService {
+	return &userService{db: db, userRepo: userRepo}
 }
 
 // hashPassword 는 비밀번호를 해시합니다
@@ -40,13 +50,23 @@ func (s *userService) convertToResponse(user *models.User) *models.UserResponse 
 
 // CreateUser 는 새로운 사용자를 생성합니다
 func (s *userService) CreateUser(req *models.UserCreateRequest) (*models.UserResponse, error) {
-	// 중복 확인
-	existingUser, err := s.userRepo.GetUserByUserID(req.UserID)
-	if err == nil && existingUser != nil {
-		return nil, errors.New("이미 존재하는 사용자 ID입니다")
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
 	}
 
-	// 사용자 생성
+	userRepoTx := s.userRepo.WithTx(tx)
+
+	existingUser, err := userRepoTx.GetUserByUserID(req.UserID)
+	if err == nil && existingUser != nil {
+		tx.Rollback()
+		return nil, errors.New("이미 존재하는 사용자 ID입니다")
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		tx.Rollback()
+		return nil, err
+	}
+
 	user := &models.User{
 		UserID:   req.UserID,
 		Username: req.Username,
@@ -54,7 +74,12 @@ func (s *userService) CreateUser(req *models.UserCreateRequest) (*models.UserRes
 		Password: s.hashPassword(req.Password),
 	}
 
-	if err := s.userRepo.CreateUser(user); err != nil {
+	if err := userRepoTx.CreateUser(user); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+
+	if err := tx.Commit().Error; err != nil {
 		return nil, err
 	}
 
@@ -76,7 +101,6 @@ func (s *userService) GetUser(userIdx int) (*models.UserResponse, error) {
 
 // GetAllUsers 는 모든 사용자를 조회합니다
 func (s *userService) GetAllUsers(page, pageSize int) ([]models.UserResponse, int64, error) {
-	// 기본값 설정
 	if page < 1 {
 		page = 1
 	}
@@ -89,7 +113,6 @@ func (s *userService) GetAllUsers(page, pageSize int) ([]models.UserResponse, in
 		return nil, 0, err
 	}
 
-	// User 배열을 UserResponse 배열로 변환
 	responses := make([]models.UserResponse, len(users))
 	for i, user := range users {
 		responses[i] = *s.convertToResponse(&user)
@@ -100,16 +123,23 @@ func (s *userService) GetAllUsers(page, pageSize int) ([]models.UserResponse, in
 
 // UpdateUser 는 사용자 정보를 수정합니다
 func (s *userService) UpdateUser(userIdx int, req *models.UserUpdateRequest) (*models.UserResponse, error) {
-	// 기존 사용자 조회
-	user, err := s.userRepo.GetUserByID(userIdx)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+
+	userRepoTx := s.userRepo.WithTx(tx)
+
+	user, err := userRepoTx.GetUserByID(userIdx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return nil, errors.New("사용자를 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 수정할 필드만 업데이트
 	if req.Username != "" {
 		user.Username = req.Username
 	}
@@ -120,30 +150,52 @@ func (s *userService) UpdateUser(userIdx int, req *models.UserUpdateRequest) (*m
 		user.Password = s.hashPassword(req.Password)
 	}
 
-	// 업데이트
-	if err := s.userRepo.UpdateUser(userIdx, user); err != nil {
+	if err := userRepoTx.UpdateUser(userIdx, user); err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
-	// 최종 정보 조회
-	updatedUser, _ := s.userRepo.GetUserByID(userIdx)
+	updatedUser, err := userRepoTx.GetUserByID(userIdx)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
+
 	return s.convertToResponse(updatedUser), nil
 }
 
 // DeleteUser 는 사용자를 삭제합니다
 func (s *userService) DeleteUser(userIdx int) error {
-	// 사용자 존재 여부 확인
-	user, err := s.userRepo.GetUserByID(userIdx)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+
+	userRepoTx := s.userRepo.WithTx(tx)
+
+	user, err := userRepoTx.GetUserByID(userIdx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			tx.Rollback()
 			return errors.New("사용자를 찾을 수 없습니다")
 		}
+		tx.Rollback()
 		return err
 	}
 
 	if user == nil {
+		tx.Rollback()
 		return errors.New("사용자를 찾을 수 없습니다")
 	}
 
-	return s.userRepo.DeleteUser(userIdx)
+	if err := userRepoTx.DeleteUser(userIdx); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	return tx.Commit().Error
 }

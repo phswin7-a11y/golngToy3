@@ -25,6 +25,9 @@ type CommentRepository interface {
 
 	// DeleteComment 는 댓글을 삭제합니다
 	DeleteComment(commentID int) error
+
+	// WithTx 는 트랜잭션을 사용하는 복제 리포지토리를 반환합니다
+	WithTx(tx *gorm.DB) CommentRepository
 }
 
 // commentRepository 는 CommentRepository를 구현합니다
@@ -35,6 +38,11 @@ type commentRepository struct {
 // NewCommentRepository 는 CommentRepository 인스턴스를 생성합니다
 func NewCommentRepository(db *gorm.DB) CommentRepository {
 	return &commentRepository{db: db}
+}
+
+// WithTx 는 트랜잭션을 사용하는 CommentRepository 복제본을 반환합니다
+func (r *commentRepository) WithTx(tx *gorm.DB) CommentRepository {
+	return &commentRepository{db: tx}
 }
 
 // CreateComment 는 새로운 댓글을 생성합니다
@@ -57,12 +65,10 @@ func (r *commentRepository) GetCommentsByBoardID(boardID, page, pageSize int) ([
 	var comments []models.Comment
 	var total int64
 
-	// 해당 게시글의 댓글 수 조회
 	if err := r.db.Model(&models.Comment{}).Where("board_id = ?", boardID).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// 페이지네이션 적용하여 댓글 조회
 	offset := (page - 1) * pageSize
 	err := r.db.Where("board_id = ?", boardID).Preload("User").Offset(offset).Limit(pageSize).Order("made_at ASC").Find(&comments).Error
 	if err != nil {
@@ -77,12 +83,10 @@ func (r *commentRepository) GetCommentsByUserIdx(userIdx, page, pageSize int) ([
 	var comments []models.Comment
 	var total int64
 
-	// 해당 사용자의 댓글 수 조회
 	if err := r.db.Model(&models.Comment{}).Where("user_idx = ?", userIdx).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// 페이지네이션 적용하여 댓글 조회
 	offset := (page - 1) * pageSize
 	err := r.db.Where("user_idx = ?", userIdx).Preload("User").Offset(offset).Limit(pageSize).Order("made_at DESC").Find(&comments).Error
 	if err != nil {

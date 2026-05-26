@@ -25,6 +25,9 @@ type UserRepository interface {
 
 	// DeleteUser 는 사용자를 삭제합니다
 	DeleteUser(userIdx int) error
+
+	// WithTx 는 트랜잭션을 사용하는 복제 리포지토리를 반환합니다
+	WithTx(tx *gorm.DB) UserRepository
 }
 
 // userRepository 는 UserRepository를 구현합니다
@@ -35,6 +38,11 @@ type userRepository struct {
 // NewUserRepository 는 UserRepository 인스턴스를 생성합니다
 func NewUserRepository(db *gorm.DB) UserRepository {
 	return &userRepository{db: db}
+}
+
+// WithTx 는 트랜잭션을 사용하는 UserRepository 복제본을 반환합니다
+func (r *userRepository) WithTx(tx *gorm.DB) UserRepository {
+	return &userRepository{db: tx}
 }
 
 // CreateUser 는 새로운 사용자를 생성합니다
@@ -67,12 +75,10 @@ func (r *userRepository) GetAllUsers(page, pageSize int) ([]models.User, int64, 
 	var users []models.User
 	var total int64
 
-	// 전체 사용자 수 조회
 	if err := r.db.Model(&models.User{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	// 페이지네이션 적용하여 사용자 조회
 	offset := (page - 1) * pageSize
 	err := r.db.Offset(offset).Limit(pageSize).Find(&users).Error
 	if err != nil {
