@@ -15,6 +15,7 @@ import (
 
 // AuthService 는 인증 비즈니스 로직을 담당합니다
 type AuthService interface {
+	Register(req *models.UserCreateRequest) (*models.UserResponse, error)
 	Login(req *models.UserLoginRequest) (*models.TokenResponse, error)
 	RefreshToken(req *models.RefreshTokenRequest) (*models.TokenResponse, error)
 }
@@ -27,6 +28,44 @@ type authService struct {
 // NewAuthService 는 AuthService 인스턴스를 생성합니다
 func NewAuthService(userRepo repositories.UserRepository) AuthService {
 	return &authService{userRepo: userRepo}
+}
+
+// Register 는 새로운 사용자를 등록합니다
+func (s *authService) Register(req *models.UserCreateRequest) (*models.UserResponse, error) {
+	// 중복 확인
+	_, err := s.userRepo.GetUserByUserID(req.UserID)
+	if err == nil {
+		return nil, errors.New("이미 존재하는 사용자 ID입니다")
+	}
+
+	// 새 사용자 생성
+	user := &models.User{
+		UserID:   req.UserID,
+		Username: req.Username,
+		Email:    req.Email,
+		Password: s.passwordHash(req.Password),
+	}
+
+	// DB 저장
+	err = s.userRepo.CreateUser(user)
+	if err != nil {
+		return nil, errors.New("사용자 생성에 실패했습니다: " + err.Error())
+	}
+
+	// 생성된 사용자 정보 조회 (UserIdx 포함)
+	createdUser, err := s.userRepo.GetUserByUserID(req.UserID)
+	if err != nil {
+		return nil, errors.New("생성된 사용자 정보를 조회할 수 없습니다")
+	}
+
+	return &models.UserResponse{
+		UserIdx:   createdUser.UserIdx,
+		UserID:    createdUser.UserID,
+		Username:  createdUser.Username,
+		Email:     createdUser.Email,
+		CreatedAt: createdUser.CreatedAt,
+		LastLogin: createdUser.LastLogin,
+	}, nil
 }
 
 // hashPassword 는 비밀번호를 해시합니다

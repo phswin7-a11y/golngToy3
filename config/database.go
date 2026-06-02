@@ -12,7 +12,7 @@ func GetDB() (*gorm.DB, error) {
 	dsn := fmt.Sprintf(
 		"%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
 		GetEnv("DB_USER", "root"),
-		GetEnv("DB_PASSWORD", "1234"),
+		GetEnv("DB_PASSWORD", "phsphs"),
 		GetEnv("DB_HOST", "localhost"),
 		GetEnv("DB_PORT", "3306"),
 		GetEnv("DB_NAME", "golangToy3"),

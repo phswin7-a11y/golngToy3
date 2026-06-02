@@ -10,6 +10,7 @@ import (
 func AuthRoutes(router *gin.Engine, authHandler *handlers.AuthHandler) {
 	authGroup := router.Group("/api/auth")
 	{
+		authGroup.POST("/register", authHandler.Register)
 		authGroup.POST("/login", authHandler.Login)
 		authGroup.POST("/refresh", authHandler.RefreshToken)
 	}

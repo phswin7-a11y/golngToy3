@@ -3,6 +3,7 @@ package handlers
 import (
 	"golangToy3/models"
 	"golangToy3/services"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -118,7 +119,15 @@ func (h *BoardHandler) GetAllBoards(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, models.NewErrorResponse(err.Error()))
 		return
 	}
-
+	logger := slog.Default()
+	logger.Info("모든 게시글 조회",
+		"path", c.Request.URL.Path,
+		"method", c.Request.Method,
+		"page", page,
+		"pageSize", pageSize,
+		"total", total,
+		"boardsReturned", len(boards),
+	)
 	c.JSON(http.StatusOK, models.NewSuccessResponseWithPagination("게시글 목록을 조회했습니다", boards, page, pageSize, total))
 }
 

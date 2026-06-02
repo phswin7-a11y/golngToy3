@@ -67,7 +67,7 @@ func main() {
 	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
 	// 라우트 설정
-	routes.SetupRoutes(router, userHandler, boardHandler, commentHandler, authHandler)
+	routes.SetupRoutes(router, userHandler, boardHandler, commentHandler, authHandler, userRepo)
 
 	// 서버 시작
 	logger.Info("서버 시작", "port", config.ServerPort(), "env", config.AppEnv())
